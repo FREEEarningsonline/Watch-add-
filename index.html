@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Episode Reward System - User App</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+    <style>
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #1f2937; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #dc2626; border-radius: 4px; }
+        body { background-color: #0f172a; }
+    </style>
+</head>
+<body class="text-white min-h-screen p-4 md:p-8">
+
+    <!-- HEADER & WALLET -->
+    <div class="max-w-4xl mx-auto flex justify-between items-center mb-10 border-b border-gray-700 pb-4">
+        <h1 class="text-2xl font-bold text-orange-500"><i class="fas fa-play-circle mr-2"></i> DramaRewards</h1>
+        <div class="bg-gray-800 px-4 py-2 rounded-full border border-gray-600 shadow">
+            <span class="text-gray-400 text-sm mr-2">Wallet:</span>
+            <span id="main-wallet-balance" class="font-bold text-green-400 text-lg">Rs 0</span>
+        </div>
+    </div>
+
+    <!-- SERIES GRID (Dynamically Loaded from Admin Panel) -->
+    <div class="max-w-4xl mx-auto">
+        <h2 class="text-xl font-semibold mb-6 text-gray-300">Available Series</h2>
+        <div id="series-grid" class="grid grid-cols-2 md:grid-cols-4 gap-6">
+            <!-- Loading State -->
+            <div class="col-span-full text-center text-gray-500 py-10">
+                <i class="fas fa-spinner fa-spin fa-2x mb-2"></i><br>Loading Series...
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- EPISODE SELECTION MODAL -->
+    <!-- ========================================== -->
+    <div id="episodeSelectionModal" class="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-50 hidden">
+        
+        <div class="bg-[#121826] p-4 rounded-xl w-full max-w-md border border-gray-700 shadow-2xl relative text-white mx-4 flex flex-col max-h-[90vh]">
+            
+            <!-- Close Button -->
+            <button onclick="closeModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white z-20">
+                <i class="fas fa-times fa-lg"></i>
+            </button>
+            
+            <!-- Title -->
+            <h3 class="text-xl font-bold mb-4 text-center text-orange-500 pr-8 truncate" id="episode-modal-title">Loading...</h3>
+
+            <!-- Video Player Area -->
+            <div id="episode-video-player-container" class="w-full aspect-video bg-black rounded-lg mb-4 flex items-center justify-center text-center relative overflow-hidden border border-gray-800 shrink-0">
+                
+                <!-- Placeholder -->
+                <div id="video-placeholder-content" class="w-full h-full flex flex-col items-center justify-center absolute inset-0 z-10 bg-black">
+                    <i class="fab fa-youtube fa-4x text-red-600 mb-2"></i>
+                    <p class="text-md text-gray-400">Select an episode to play</p>
+                </div>
+                
+                <!-- Iframe Container -->
+                <div id="iframe-container" class="w-full h-full absolute inset-0 hidden z-0"></div>
+
+                <!-- Reward Timer Overlay -->
+                <div id="episode-reward-status" class="absolute bottom-0 left-0 right-0 bg-black/80 p-3 text-center hidden z-20">
+                    <p class="font-semibold text-yellow-400 text-sm mb-1">
+                        Watch for <span id="episode-timer-display" class="font-black text-lg text-white mx-1">0</span>s to earn <span id="episode-reward-amount" class="font-black text-lg text-white">PKR 0</span>!
+                    </p>
+                    <div class="w-full bg-gray-700 rounded-full h-1.5 overflow-hidden shadow-inner">
+                        <div id="episode-progress-bar" class="bg-gradient-to-r from-red-500 to-yellow-500 h-1.5 rounded-full transition-all duration-1000 ease-linear" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Episodes List (Scrollable) -->
+            <div id="episode-buttons-grid" class="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3 pb-2">
+                <div class="text-center text-gray-400 py-4"><i class="fas fa-spinner fa-spin"></i> Loading episodes...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- JAVASCRIPT & FIREBASE LOGIC -->
+    <!-- ========================================== -->
+    <script>
+        // 1. ADD YOUR FIREBASE CONFIGURATION HERE
+        const firebaseConfig = {
+    apiKey: "AIzaSyDR2OugzoVNnKN6OUKsPxC9ajldlhanteE",
+    authDomain: "tournament-af6dd.firebaseapp.com",
+    projectId: "tournament-af6dd",
+    storageBucket: "tournament-af6dd.firebasestorage.app",
+    messagingSenderId: "726964405659",
+    appId: "1:726964405659:web:d03f72c2d6f8721bc98d3e",
+    measurementId: "G-GK0JNQ44N7"
+};
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        // Dummy User ID for testing (In real app, get this from Firebase Auth)
+        const USER_ID = "user_001"; 
+        
+        let currentSeriesData = {};
+        let currentUserData = {};
+        let timerInterval;
+        let activeEpisodeId = null;
+
+        // On Page Load
+        window.onload = () => {
+            checkAndCreateUser();
+            fetchUserWallet();
+            loadSeriesGrid();
+        };
+
+        // Create user in DB if not exists
+        function checkAndCreateUser() {
+            db.ref(`users/${USER_ID}`).once('value', snapshot => {
+                if (!snapshot.exists()) {
+                    db.ref(`users/${USER_ID}`).set({ wallet: 0, unlockedEpisodes: {} });
+                }
+            });
+        }
+
+        // Fetch user wallet balance
+        function fetchUserWallet() {
+            db.ref(`users/${USER_ID}`).on('value', snapshot => {
+                currentUserData = snapshot.val() || { wallet: 0, unlockedEpisodes: {} };
+                if(!currentUserData.unlockedEpisodes) currentUserData.unlockedEpisodes = {};
+                document.getElementById('main-wallet-balance').innerText = "Rs " + (currentUserData.wallet || 0);
+            });
+        }
+
+        // Load Series on Home Page
+        function loadSeriesGrid() {
+            db.ref('series').on('value', snapshot => {
+                const data = snapshot.val();
+                const grid = document.getElementById('series-grid');
+                grid.innerHTML = "";
+
+                if(!data) {
+                    grid.innerHTML = '<div class="col-span-full text-center text-gray-500">No series available. Add from Admin Panel.</div>';
+                    return;
+                }
+
+                Object.keys(data).forEach(key => {
+                    const series = data[key];
+                    const posterUrl = series.poster || "https://via.placeholder.com/300x400/1f2937/FFFFFF?text=No+Poster";
+                    
+                    grid.innerHTML += `
+                        <div onclick="openSeriesModal('${key}')" class="bg-[#121826] rounded-xl border border-gray-700 shadow-lg cursor-pointer hover:border-orange-500 hover:scale-105 transition-all overflow-hidden group">
+                            <div class="aspect-[2/3] w-full bg-gray-800">
+                                <img src="${posterUrl}" alt="Poster" class="w-full h-full object-cover group-hover:opacity-80 transition-opacity">
+                            </div>
+                            <div class="p-3">
+                                <h2 class="font-bold text-md truncate text-white">${series.title}</h2>
+                                <p class="text-xs text-gray-400 mt-1"><i class="fas fa-play text-orange-500 mr-1"></i> Tap to watch</p>
+                            </div>
+                        </div>
+                    `;
+                });
+            });
+        }
+
+        // Open Modal and Fetch Episodes
+        function openSeriesModal(seriesId) {
+            document.getElementById('episodeSelectionModal').classList.remove('hidden');
+            document.getElementById('episode-modal-title').innerText = "Loading...";
+            
+            db.ref(`series/${seriesId}`).once('value', seriesSnap => {
+                currentSeriesData = seriesSnap.val();
+                document.getElementById('episode-modal-title').innerText = currentSeriesData.title;
+                renderEpisodes();
+            });
+        }
+
+        // Close Modal
+        function closeModal() {
+            document.getElementById('episodeSelectionModal').classList.add('hidden');
+            stopVideo();
+        }
+
+        // Render Episodes List with 24-Hour Check
+        function renderEpisodes() {
+            const grid = document.getElementById('episode-buttons-grid');
+            grid.innerHTML = ""; 
+
+            if(!currentSeriesData.episodes) {
+                grid.innerHTML = "<p class='text-center text-gray-400 py-4'>No episodes found.</p>";
+                return;
+            }
+
+            const episodes = Object.values(currentSeriesData.episodes);
+            const currentTime = Date.now(); // Current Time in Milliseconds
+
+            episodes.forEach((ep, index) => {
+                
+                // --- 24 HOUR UNLOCK LOGIC CHECK ---
+                // user ke DB mein is episode ka expiry time check karo
+                const unlockExpiryTime = currentUserData.unlockedEpisodes[ep.id] || 0;
+                
+                // Agar free hai, YA (unlockExpiryTime abhi ke time se bada hai matlab 24h pure nahi hue)
+                const isUnlocked = (ep.type === "free") || (unlockExpiryTime > currentTime);
+                
+                let buttonHTML = "";
+
+                if (isUnlocked) {
+                    // UNLOCKED UI
+                    buttonHTML = `
+                        <button onclick="playEpisode('${ep.id}', '${ep.videoUrl}', ${ep.time}, ${ep.reward})" class="bg-[#374151] hover:bg-gray-600 text-white p-3 rounded-lg transition-all flex flex-col items-start border border-gray-600 text-left w-full">
+                            <div class="flex justify-between items-center w-full">
+                                <span class="font-bold text-sm truncate pr-2">${ep.title}</span>
+                                <i class="fas fa-play-circle text-gray-300 ml-2 fa-lg shrink-0"></i>
+                            </div>
+                            <div class="text-xs text-yellow-400 mt-2 bg-gray-800/50 inline-block px-2 py-1 rounded">
+                                <i class="fas fa-coins mr-1"></i> Watch ${ep.time}s / Earn Rs ${ep.reward}
+                            </div>
+                        </button>
+                    `;
+                } else {
+                    // LOCKED UI (Triggers Sponsor URL)
+                    buttonHTML = `
+                        <button onclick="unlockEpisodePrompt('${ep.id}', '${ep.unlockUrl}')" class="bg-[#1f2937] hover:bg-[#2d3748] text-gray-400 p-3 rounded-lg transition-all flex flex-col items-start border border-gray-700 cursor-pointer text-left w-full">
+                            <div class="flex justify-between items-center w-full">
+                                <span class="font-bold text-sm truncate pr-2">${ep.title}</span>
+                                <i class="fas fa-lock text-red-500 ml-2 shrink-0"></i>
+                            </div>
+                            <div class="text-xs text-blue-400 mt-2 bg-gray-900/50 inline-block px-2 py-1 rounded opacity-80">
+                                <i class="fas fa-external-link-alt mr-1"></i> Tap to Unlock (24 Hours)
+                            </div>
+                        </button>
+                    `;
+                }
+                grid.innerHTML += buttonHTML;
+            });
+        }
+
+        // Play Episode & Start Timer
+        function playEpisode(epId, url, timeRequired, rewardAmount) {
+            stopVideo(); 
+            activeEpisodeId = epId;
+
+            // Show Iframe
+            document.getElementById('video-placeholder-content').classList.add('hidden');
+            const iframeContainer = document.getElementById('iframe-container');
+            iframeContainer.classList.remove('hidden');
+            iframeContainer.innerHTML = `<iframe src="${url}" class="w-full h-full border-0" allow="autoplay; fullscreen"></iframe>`;
+
+            // Setup Timer
+            if(timeRequired > 0 && rewardAmount > 0) {
+                document.getElementById('episode-reward-status').classList.remove('hidden');
+                document.getElementById('episode-timer-display').innerText = timeRequired;
+                document.getElementById('episode-reward-amount').innerText = `PKR ${rewardAmount}`;
+                document.getElementById('episode-progress-bar').style.width = "0%";
+
+                let timeLeft = timeRequired;
+                let totalTime = timeRequired;
+
+                timerInterval = setInterval(() => {
+                    timeLeft--;
+                    document.getElementById('episode-timer-display').innerText = timeLeft;
+                    
+                    let percentage = ((totalTime - timeLeft) / totalTime) * 100;
+                    document.getElementById('episode-progress-bar').style.width = percentage + "%";
+
+                    if (timeLeft <= 0) {
+                        clearInterval(timerInterval);
+                        claimReward(rewardAmount);
+                    }
+                }, 1000);
+            }
+        }
+
+        // Claim Reward Function
+        function claimReward(amount) {
+            document.getElementById('episode-reward-status').classList.add('hidden');
+            
+            let userRef = db.ref(`users/${USER_ID}`);
+            userRef.child('wallet').transaction(currentWallet => {
+                return (currentWallet || 0) + amount;
+            }, (error, committed) => {
+                if (committed) {
+                    // Chota alert message browser ka, aap chaho to custom toast bana sakte ho
+                    alert(`🎉 Congratulations! You earned Rs ${amount}.`);
+                }
+            });
+        }
+
+        // Unlock Episode Prompt (24 Hour Logic)
+        function unlockEpisodePrompt(epId, taskUrl) {
+            if(!taskUrl) {
+                alert("No unlock link provided by admin.");
+                return;
+            }
+
+            if(confirm(`This episode is locked. Click OK to open the task. It will unlock this episode for 24 Hours.`)) {
+                
+                // Open Task URL in new tab
+                window.open(taskUrl, '_blank');
+
+                // Set Expiry Time (Current Time + 24 Hours in Milliseconds)
+                const twentyFourHoursInMs = 24 * 60 * 60 * 1000;
+                const expiryTime = Date.now() + twentyFourHoursInMs; 
+                
+                // Update Firebase
+                let userRef = db.ref(`users/${USER_ID}`);
+                let updates = {};
+                updates[`unlockedEpisodes/${epId}`] = expiryTime;
+
+                userRef.update(updates).then(() => {
+                    alert("Episode Unlocked for 24 Hours! Please complete the task in the new tab.");
+                    renderEpisodes(); // Refresh the list so the lock turns into a Play button
+                });
+            }
+        }
+
+        // Stop video and hide timer
+        function stopVideo() {
+            clearInterval(timerInterval);
+            document.getElementById('video-placeholder-content').classList.remove('hidden');
+            document.getElementById('iframe-container').classList.add('hidden');
+            document.getElementById('iframe-container').innerHTML = ""; 
+            document.getElementById('episode-reward-status').classList.add('hidden');
+            document.getElementById('episode-progress-bar').style.width = "0%";
+        }
+
+    </script>
+</body>
+</html>
